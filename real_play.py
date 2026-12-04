@@ -6,7 +6,11 @@ from collections import deque
 import queue
 import numpy as np
 from aruco import arUco
+from yolo import Yolo
 from TD3 import TD3
+
+# 検出器の切り替え: "aruco" または "yolo"
+DETECTOR = "yolo"
 
 
 def image_thread(image_queue):
@@ -18,8 +22,13 @@ def image_thread(image_queue):
     # ─────────────────────────────────────────
     a = np.array([0.0, 0.0], dtype=np.float32)  # UnboundLocalError 防止のため、ループ外で初期化
     
-    AREA_MIN = 20000       # マーカーが遠い場合の面積しきい値 -> 前進
-    AREA_MAX = 50000       # マーカーが近い場合の面積しきい値 -> 後退
+    if DETECTOR == "yolo":
+        # 人物のバウンディングボックスはマーカーより大きいため別のしきい値 (要調整)
+        AREA_MIN = 60000       # 人物が遠い場合の面積しきい値 -> 前進
+        AREA_MAX = 150000      # 人物が近い場合の面積しきい値 -> 後退
+    else:
+        AREA_MIN = 20000       # マーカーが遠い場合の面積しきい値 -> 前進
+        AREA_MAX = 50000       # マーカーが近い場合の面積しきい値 -> 後退
     SPEED_FORWARD = 15     # 前進ピッチ速度 (Tello SDK用: 15)
     SPEED_BACKWARD = -15   # 後退ピッチ速度 (Tello SDK用: -15)
     # ─────────────────────────────────────────
@@ -34,7 +43,7 @@ def image_thread(image_queue):
                 time.sleep(0.1) # 少し待ってからリトライ
                 continue # このループの残りの処理をスキップして次に進む
             stream_bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-            centers, area, output_img = aruco.detect(stream_bgr)
+            centers, area, output_img = detector.detect(stream_bgr)
             # キューが満杯なら一番古い画像を破棄
             if image_queue.full():
                 image_queue.get()
@@ -53,7 +62,7 @@ def image_thread(image_queue):
                     a = norm_a
                     status = "Centered"
                 else:
-                    s = aruco.get_state(centers, a)
+                    s = detector.get_state(centers, a)
                     a = agent.action(s)
                     status = "Tracking"
                 
@@ -112,7 +121,7 @@ if __name__ == "__main__":
     me.connect()
     me.streamon()
     agent = TD3()
-    aruco = arUco()
+    detector = Yolo("yolov8n.pt") if DETECTOR == "yolo" else arUco()
     try :
         agent.load("actor_target_eps10000.pth", "critic_target_eps10000.pth")
         print("ロード成功")
